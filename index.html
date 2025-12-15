@@ -1,0 +1,698 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Advanced Cursor + System Tracker</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #0b1220;
+    --accent: #06b6d4;
+    --muted: #94a3b8;
+    --card: #0b1220;
+  }
+  html,body { height:100%; margin:0; font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; background:linear-gradient(180deg,#071028 0%, #071b2a 100%); color:#e6eef6; }
+  .app { display:grid; grid-template-columns: 420px 1fr 360px; gap:14px; padding:14px; height:100vh; box-sizing:border-box; }
+  .card { background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01)); border-radius:12px; padding:12px; box-shadow: 0 6px 18px rgba(2,6,23,0.7); overflow:auto; }
+  header { display:flex; gap:12px; align-items:center; margin-bottom:10px; }
+  h1 { font-size:18px; margin:0; }
+  .small { color:var(--muted); font-size:12px; }
+  #canvasWrap { position:relative; border-radius:12px; overflow:hidden; }
+  canvas { width:100%; height:100%; display:block; background:linear-gradient(180deg, rgba(6,11,23,0.6), rgba(3,7,12,0.5)); }
+  .controls { display:flex; gap:8px; margin-top:8px; flex-wrap:wrap; }
+  button { padding:8px 10px; border-radius:10px; border:0; cursor:pointer; background:var(--accent); color:#021025; font-weight:600; }
+  button.ghost { background:transparent; color:var(--accent); border:1px solid rgba(6,182,212,0.12); }
+  .log { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, "Roboto Mono", monospace; font-size:12px; line-height:1.3; color:#dff7ff; }
+  .log-row { padding:8px; border-radius:8px; background: rgba(255,255,255,0.01); margin-bottom:8px; display:flex; justify-content:space-between; gap:10px; align-items:center; }
+  .meta { font-size:13px; color:var(--muted); }
+  .stat { display:flex; gap:10px; flex-direction:column; }
+  .stat .value { font-weight:700; font-size:16px; color:#fff; }
+  .bar { height:10px; width:100%; background:rgba(255,255,255,0.06); border-radius:6px; overflow:hidden; }
+  .bar > i { display:block; height:100%; background:linear-gradient(90deg,#06b6d4,#60a5fa); width:0%; }
+  .topline { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .badge { background:rgba(255,255,255,0.03); padding:6px 8px; border-radius:8px; font-weight:600; font-size:12px; }
+  .logsList { max-height:60vh; overflow:auto; padding-right:6px; }
+  footer { font-size:12px; color:var(--muted); margin-top:10px; }
+  .row { display:flex; gap:8px; align-items:center; }
+  .k { color:var(--muted); font-size:12px; }
+  .v { font-weight:700; }
+  .tiny { font-size:11px; color:var(--muted); }
+  .pill { padding:6px 8px; background:rgba(255,255,255,0.02); border-radius:999px; font-weight:700; font-size:12px; }
+  #device-id-box { position:fixed; bottom:10px; right:10px; background:rgba(0,255,255,0.08); padding:10px; border-radius:10px; border:1px solid rgba(0,255,255,0.16); color:#aef; font-family:monospace; font-size:13px; z-index:999999; max-width:360px; word-break:break-all; box-shadow: 0 8px 30px rgba(0,0,0,0.6); }
+  @media (max-width:1100px) { .app { grid-template-columns: 1fr; } #device-id-box { right:8px; left:8px; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- Left: Logs -->
+  <section class="card" id="left">
+    <header>
+      <div>
+        <h1>Cursor & Event Logs</h1>
+        <div class="small">Real-time cursor tracking • logs shown live ✨</div>
+      </div>
+      <div style="margin-left:auto" class="tiny">Status: <span id="status" class="pill">idle</span></div>
+    </header>
+
+    <div class="controls">
+      <button id="startBtn">Start Tracking</button>
+      <button id="stopBtn" class="ghost">Stop</button>
+      <button id="clearBtn" class="ghost">Clear Logs</button>
+      <div style="margin-left:auto" class="k">Logs kept: <span id="logCount" class="v">0</span></div>
+    </div>
+
+    <hr style="border:none;height:8px" />
+
+    <div class="logsList" id="logsList" aria-live="polite"></div>
+
+    <footer>
+      <div class="tiny">Tip: Click <strong>Start Tracking</strong> and move your cursor across the canvas. Use the controls to pause or clear logs.</div>
+    </footer>
+  </section>
+
+  <!-- Center: Canvas -->
+  <section class="card" id="center" style="display:flex;flex-direction:column;">
+    <div class="topline">
+      <div>
+        <div style="display:flex;gap:10px;align-items:center">
+          <h1 style="font-size:16px;margin:0">Live Cursor Canvas</h1>
+          <div class="small">Trail • Heat • Position</div>
+        </div>
+        <div class="small">Move the cursor — canvas visualizes motion and speed.</div>
+      </div>
+
+      <div class="row">
+        <div class="k">Trail:</div>
+        <div id="trailLen" class="pill">50</div>
+      </div>
+    </div>
+
+    <div id="canvasWrap" style="flex:1; margin-top:10px; border-radius:10px; overflow:hidden;">
+      <canvas id="mainCanvas"></canvas>
+    </div>
+
+    <div style="display:flex;gap:8px;margin-top:10px;align-items:center;">
+      <div class="stat" style="width:200px;">
+        <div class="k">Event-loop lag</div>
+        <div class="bar"><i id="lagBar"></i></div>
+        <div class="tiny" id="lagTxt">— ms</div>
+      </div>
+
+      <div class="stat" style="width:200px;">
+        <div class="k">Worker throughput</div>
+        <div class="bar"><i id="thrBar"></i></div>
+        <div class="tiny" id="thrTxt">— ops/s</div>
+      </div>
+
+      <div style="margin-left:auto">
+        <div class="k">Est. CPU load</div>
+        <div class="bar" style="width:260px"><i id="cpuBar"></i></div>
+        <div class="tiny" id="cpuTxt">— %</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Right: System Info -->
+  <aside class="card" id="right">
+    <header>
+      <div>
+        <h1>System & Browser Info</h1>
+        <div class="small">What the page can detect (privacy-respecting)</div>
+      </div>
+    </header>
+
+    <div style="margin-top:8px;">
+      <div class="log-row">
+        <div>
+          <div class="k">Browser</div>
+          <div id="browserName" class="v">—</div>
+        </div>
+        <div class="meta" id="browserVer">—</div>
+      </div>
+
+      <div class="log-row">
+        <div>
+          <div class="k">Device / Platform</div>
+          <div id="platform" class="v">—</div>
+        </div>
+        <div class="meta" id="touchCap">—</div>
+      </div>
+
+      <div class="log-row">
+        <div>
+          <div class="k">Screen</div>
+          <div id="screenInfo" class="v">—</div>
+        </div>
+        <div class="meta" id="pixelRatio">—</div>
+      </div>
+
+      <div class="log-row">
+        <div>
+          <div class="k">Logical cores</div>
+          <div id="cores" class="v">—</div>
+        </div>
+        <div class="meta">hardwareConcurrency</div>
+      </div>
+
+      <div class="log-row">
+        <div>
+          <div class="k">Connection</div>
+          <div id="connectionType" class="v">—</div>
+        </div>
+        <div class="meta">Network API</div>
+      </div>
+
+      <div class="log-row">
+        <div>
+          <div class="k">Battery</div>
+          <div id="battery" class="v">—</div>
+        </div>
+        <div class="meta">Battery API</div>
+      </div>
+
+      <hr style="border:none;height:8px" />
+      <div class="k">Fingerprint hints</div>
+      <div class="tiny" id="fingerprint">—</div>
+
+      <hr style="border:none;height:8px" />
+      <div class="k">Raw userAgent</div>
+      <div class="tiny log" id="ua">—</div>
+
+      <div style="margin-top:8px; display:flex; gap:8px;">
+        <button id="exportBtn">Export Logs (JSON)</button>
+        <button id="openDev" class="ghost">Open DevTools Tip</button>
+      </div>
+
+      <div style="margin-top:10px;" class="small">Note: For precise per-core CPU metrics, run a native agent (Electron/Node or a small OS tool) and send metrics to this page via WebSocket.</div>
+    </div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  // --------------------------------------------------
+  // UNIQUE DEVICE ID SYSTEM
+  // --------------------------------------------------
+  async function sha256(message) {
+      const msgBuffer = new TextEncoder().encode(message);
+      const hashBuffer = await crypto.subtle.digest("SHA-256", msgBuffer);
+      const hashArray = Array.from(new Uint8Array(hashBuffer));
+      return hashArray.map(b => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  function getCanvasFingerprint() {
+      const c = document.createElement("canvas");
+      const ctx = c.getContext("2d");
+      ctx.textBaseline = "top";
+      ctx.font = "16px Arial";
+      ctx.fillStyle = "#0a7";
+      ctx.fillText("Fingerprint_Test_" + navigator.userAgent, 2, 2);
+      ctx.fillStyle = "#07a";
+      ctx.fillText("Ω≈ç√∫˜µ", 2, 22);
+      return c.toDataURL();
+  }
+
+  function getWebGLFingerprint() {
+      const canvas = document.createElement("canvas");
+      const gl = canvas.getContext("webgl") || canvas.getContext("experimental-webgl");
+      if (!gl) return "no-webgl";
+      const ext = gl.getExtension("WEBGL_debug_renderer_info");
+      const vendor = ext ? gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) : "";
+      const renderer = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : "";
+      // include a few parameters
+      const params = [
+        gl.getParameter(gl.SHADING_LANGUAGE_VERSION),
+        gl.getParameter(gl.VERSION),
+        gl.getParameter(gl.VENDOR)
+      ].join("|");
+      return (vendor + "_" + renderer + "_" + params).replace(/\s+/g, '_');
+  }
+
+  async function getAudioFingerprint() {
+      try {
+          const ctx = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 44100, 44100);
+          const osc = ctx.createOscillator();
+          const comp = ctx.createDynamicsCompressor();
+          osc.type = 'sine';
+          osc.connect(comp);
+          comp.connect(ctx.destination);
+          osc.start(0);
+          const buffer = await ctx.startRendering();
+          const data = buffer.getChannelData(0).slice(4500, 4600);
+          // compress a bit to string
+          let s = 0;
+          for (let i = 0; i < data.length; i += 10) s += Math.abs(Math.round(data[i]*1000));
+          return String(s);
+      } catch {
+          return "audio-na";
+      }
+  }
+
+  async function generateDeviceID() {
+      const parts = [
+          navigator.userAgent || '',
+          navigator.platform || '',
+          navigator.language || '',
+          screen.width + "x" + screen.height,
+          "depth:" + screen.colorDepth,
+          "cores:" + (navigator.hardwareConcurrency || 'na'),
+          "tz:" + (Intl.DateTimeFormat().resolvedOptions().timeZone || 'na'),
+          "canvas:" + getCanvasFingerprint(),
+          "webgl:" + getWebGLFingerprint(),
+          "audio:" + await getAudioFingerprint()
+      ].join("|");
+
+      return sha256(parts);
+  }
+
+  async function getDeviceID() {
+      let id = localStorage.getItem("device_id");
+      if (!id) {
+          try {
+            id = await generateDeviceID();
+            localStorage.setItem("device_id", id);
+          } catch (e) {
+            // fallback
+            id = 'dev-' + Date.now() + '-' + Math.random().toString(36).slice(2,10);
+            localStorage.setItem("device_id", id);
+          }
+      }
+      return id;
+  }
+  // --------------------------------------------------
+
+  // ---------------------------
+  // Utilities & DOM references
+  // ---------------------------
+  const startBtn = document.getElementById('startBtn');
+  const stopBtn = document.getElementById('stopBtn');
+  const clearBtn = document.getElementById('clearBtn');
+  const logsList = document.getElementById('logsList');
+  const statusEl = document.getElementById('status');
+  const logCountEl = document.getElementById('logCount');
+  const mainCanvas = document.getElementById('mainCanvas');
+  const lagBar = document.getElementById('lagBar');
+  const thrBar = document.getElementById('thrBar');
+  const cpuBar = document.getElementById('cpuBar');
+  const lagTxt = document.getElementById('lagTxt');
+  const thrTxt = document.getElementById('thrTxt');
+  const cpuTxt = document.getElementById('cpuTxt');
+  const browserName = document.getElementById('browserName');
+  const browserVer = document.getElementById('browserVer');
+  const platformEl = document.getElementById('platform');
+  const touchCap = document.getElementById('touchCap');
+  const screenInfo = document.getElementById('screenInfo');
+  const pixelRatio = document.getElementById('pixelRatio');
+  const cores = document.getElementById('cores');
+  const connectionType = document.getElementById('connectionType');
+  const batteryEl = document.getElementById('battery');
+  const fingerprint = document.getElementById('fingerprint');
+  const uaEl = document.getElementById('ua');
+  const exportBtn = document.getElementById('exportBtn');
+  const openDev = document.getElementById('openDev');
+  const trailLenEl = document.getElementById('trailLen');
+
+  // State
+  let running = false;
+  let logs = [];
+  let trailMax = 50;
+  let trail = [];
+  let lastMove = null;
+  let rafId = null;
+
+  // Canvas sizing
+  const ctx = mainCanvas.getContext('2d');
+  function resizeCanvas() {
+    const rect = mainCanvas.getBoundingClientRect();
+    mainCanvas.width = Math.floor(rect.width * devicePixelRatio);
+    mainCanvas.height = Math.floor(rect.height * devicePixelRatio);
+    ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
+  }
+  window.addEventListener('resize', resizeCanvas);
+  resizeCanvas();
+
+  // ---------------------------
+  // System / Browser info
+  // ---------------------------
+  function detectBrowser() {
+    const nav = navigator;
+    const ua = navigator.userAgent || 'unknown';
+    uaEl.textContent = ua;
+    let name = 'Unknown';
+    let ver = '';
+    // Use userAgentData when available (more privacy-friendly)
+    if (nav.userAgentData && nav.userAgentData.brands) {
+      name = nav.userAgentData.brands.map(b => b.brand).join(' / ');
+      ver = nav.userAgentData.platform || '';
+    } else {
+      // crude parse
+      if (ua.indexOf('Firefox') !== -1) name = 'Firefox';
+      else if (ua.indexOf('Edg') !== -1) name = 'Edge';
+      else if (ua.indexOf('Chrome') !== -1) name = 'Chrome';
+      else if (ua.indexOf('Safari') !== -1) name = 'Safari';
+      ver = (ua.match(/(Chrome|Firefox|Edg|Safari)\/([\d\.]+)/) || [,'',''])[2];
+    }
+    browserName.textContent = name;
+    browserVer.textContent = ver || '—';
+    platformEl.textContent = nav.platform || navigator.oscpu || '—';
+    touchCap.textContent = ('ontouchstart' in window) ? 'Touch-capable' : 'No touch';
+    screenInfo.textContent = `${screen.width}×${screen.height}`;
+    pixelRatio.textContent = `devicePixelRatio=${window.devicePixelRatio}`;
+    cores.textContent = navigator.hardwareConcurrency || '—';
+    connectionType.textContent = (navigator.connection && navigator.connection.effectiveType) ? navigator.connection.effectiveType : '—';
+    // fingerprint hints
+    fingerprint.textContent = [
+      `UAData: ${nav.userAgentData ? 'available' : 'n/a'}`,
+      `Lang: ${navigator.language}`,
+      `Timezone: ${Intl.DateTimeFormat().resolvedOptions().timeZone || '—'}`
+    ].join(' • ');
+  }
+  detectBrowser();
+
+  // Battery info (optional)
+  if (navigator.getBattery) {
+    navigator.getBattery().then(b => {
+      function updateBattery() {
+        batteryEl.textContent = `${Math.round(b.level*100)}% ${b.charging ? '⚡' : ''}`;
+      }
+      updateBattery();
+      b.addEventListener('levelchange', updateBattery);
+      b.addEventListener('chargingchange', updateBattery);
+    }).catch(()=> batteryEl.textContent = '—');
+  } else {
+    batteryEl.textContent = 'n/a';
+  }
+
+  // ---------------------------
+  // Logging utilities
+  // ---------------------------
+  function pushLog(obj) {
+    logs.unshift(obj);
+    if (logs.length > 2000) logs.pop();
+    logCountEl.textContent = logs.length;
+    renderLogs();
+  }
+  function clearLogs() {
+    logs = [];
+    logCountEl.textContent = '0';
+    logsList.innerHTML = '';
+  }
+
+  function timeNow() {
+    return new Date().toLocaleString();
+  }
+
+  function renderLogs() {
+    // show latest 200 logs
+    const html = logs.slice(0,200).map(l => {
+      return `<div class="log-row">
+        <div style="max-width:70%">
+          <div class="tiny">${l.t}</div>
+          <div class="log">${l.msg}</div>
+        </div>
+        <div class="meta">
+          <div>${l.meta || ''}</div>
+        </div>
+      </div>`;
+    }).join('');
+    logsList.innerHTML = html;
+  }
+
+  // ---------------------------
+  // Cursor tracking
+  // ---------------------------
+  function onMouseMove(e) {
+    if (!running) return;
+    const rect = mainCanvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const t = performance.now();
+    let vx = 0, vy = 0, speed = 0;
+    if (lastMove) {
+      const dt = (t - lastMove.t) / 1000; // seconds
+      vx = dt ? (x - lastMove.x) / dt : 0;
+      vy = dt ? (y - lastMove.y) / dt : 0;
+      speed = Math.hypot(vx, vy);
+    }
+    lastMove = { x, y, t };
+    // push to trail
+    trail.unshift({x,y,t,speed});
+    if (trail.length > trailMax) trail.length = trailMax;
+    // log
+    pushLog({
+      t: timeNow(),
+      msg: `mousemove @ (${Math.round(x)}, ${Math.round(y)}) — speed ${Math.round(speed)} px/s`,
+      meta: `${Math.round(vx)},${Math.round(vy)}`
+    });
+  }
+
+  // Canvas draw loop
+  function draw() {
+    ctx.clearRect(0,0,mainCanvas.width, mainCanvas.height);
+    // draw heat/trail
+    for (let i = 0; i < trail.length; i++) {
+      const p = trail[i];
+      const alpha = Math.max(0, 1 - i / trail.length);
+      const radius = Math.max(3, Math.min(30, p.speed/50 + (trail.length - i)/2));
+      ctx.beginPath();
+      ctx.fillStyle = `rgba(6,182,212,${0.9*alpha})`;
+      ctx.arc(p.x, p.y, radius, 0, Math.PI*2);
+      ctx.fill();
+    }
+    // fade trail gradually
+    if (trail.length > 0) {
+      // decay older points
+      trail = trail.filter((p,i) => (performance.now() - p.t) < 20000); // keep 20s window
+    }
+    rafId = requestAnimationFrame(draw);
+  }
+
+  // ---------------------------
+  // Event-loop lag estimator
+  // ---------------------------
+  let lagInterval = null;
+  let lastTick = performance.now();
+  let lagSamples = [];
+  function startLagMonitor() {
+    lastTick = performance.now();
+    lagSamples = [];
+    if (lagInterval) clearInterval(lagInterval);
+    lagInterval = setInterval(() => {
+      const expected = 100; // ms
+      const now = performance.now();
+      const delay = now - lastTick;
+      const lag = Math.max(0, delay - expected);
+      lagSamples.push(lag);
+      if (lagSamples.length > 200) lagSamples.shift();
+      lastTick = now;
+      // compute smoothed lag
+      const avg = lagSamples.reduce((a,b)=>a+b,0)/lagSamples.length;
+      lagTxt.textContent = `${Math.round(avg)} ms`;
+      const pct = Math.min(100, Math.round((avg / 200) * 100)); // mapping: 200ms lag => 100%
+      lagBar.style.width = pct + '%';
+      lagBar.style.background = '';
+      updateCpuEstimate(avg, null);
+    }, 100);
+  }
+  function stopLagMonitor() {
+    if (lagInterval) clearInterval(lagInterval);
+    lagInterval = null;
+    lagTxt.textContent = '—';
+    lagBar.style.width = '0%';
+  }
+
+  // ---------------------------
+  // Worker throughput microbenchmark (heuristic)
+  // ---------------------------
+  let benchWorker = null;
+  let lastThroughput = null;
+  function createWorker() {
+    // inline worker via Blob
+    const code = `
+      self.onmessage = function(ev){
+        if(ev.data === 'start'){
+          // run a simple numeric loop repeatedly and measure ops per second
+          function benchOnce(iter){
+            let s = 0;
+            for(let i=0;i<iter;i++){
+              s += (i%97)*(i%61);
+            }
+            return s;
+          }
+          let iter = 300000;
+          setInterval(()=>{ 
+            const t0 = performance.now();
+            benchOnce(iter);
+            const t1 = performance.now();
+            const dt = t1 - t0;
+            // ops per second approx = iter / (dt/1000)
+            const ops = Math.round(iter / (dt/1000));
+            self.postMessage({ops, dt});
+          }, 1000);
+        }
+      };
+    `;
+    const blob = new Blob([code], {type:'application/javascript'});
+    const url = URL.createObjectURL(blob);
+    const w = new Worker(url);
+    return w;
+  }
+
+  function startBench() {
+    if (benchWorker) benchWorker.terminate();
+    benchWorker = createWorker();
+    benchWorker.onmessage = (ev) => {
+      const ops = ev.data.ops;
+      lastThroughput = ops;
+      thrTxt.textContent = `${ops} ops/s`;
+      // map ops to width using rough cap
+      const pct = Math.min(100, Math.round((ops / 2000000) * 100));
+      thrBar.style.width = pct + '%';
+      updateCpuEstimate(null, ops);
+    };
+    benchWorker.postMessage('start');
+  }
+  function stopBench() {
+    if (benchWorker) benchWorker.terminate();
+    benchWorker = null;
+    thrTxt.textContent = '—';
+    thrBar.style.width = '0%';
+  }
+
+  // ---------------------------
+  // CPU estimate combiner
+  // ---------------------------
+  function updateCpuEstimate(lagSample, ops) {
+    // Combine lag and throughput into a heuristic CPU load %
+    // - higher lag => higher CPU load
+    // - lower throughput => higher CPU load
+    // These formulas are heuristics and NOT exact.
+    const lagScore = lagSample !== null ? Math.min(100, (lagSample / 200) * 100) : 0;
+    const thrScore = ops !== null ? Math.min(100, Math.max(0, 100 - (ops / 2000000)*100)) : 0;
+    // weight lag more heavily
+    const combined = Math.round((lagScore * 0.7) + (thrScore * 0.3));
+    cpuBar.style.width = combined + '%';
+    cpuTxt.textContent = `${combined} % (heuristic)`;
+  }
+
+  // ---------------------------
+  // Controls
+  // ---------------------------
+  startBtn.addEventListener('click', () => {
+    if (running) return;
+    running = true;
+    statusEl.textContent = 'tracking';
+    statusEl.style.background = 'linear-gradient(90deg,#063b46,#0891b2)';
+    window.addEventListener('mousemove', onMouseMove);
+    draw();
+    startLagMonitor();
+    startBench();
+  });
+
+  stopBtn.addEventListener('click', () => {
+    running = false;
+    statusEl.textContent = 'idle';
+    statusEl.style.background = '';
+    window.removeEventListener('mousemove', onMouseMove);
+    if (rafId) cancelAnimationFrame(rafId);
+    stopLagMonitor();
+    stopBench();
+  });
+
+  clearBtn.addEventListener('click', () => {
+    clearLogs();
+    trail = [];
+    lastMove = null;
+  });
+
+  exportBtn.addEventListener('click', () => {
+    const data = {
+      exportedAt: new Date().toISOString(),
+      userAgent: navigator.userAgent,
+      logs,
+    };
+    const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'cursor-tracker-logs.json';
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  openDev.addEventListener('click', () => {
+    alert('Tip: Press F12 or Ctrl+Shift+I (Cmd+Option+I on Mac) to open DevTools for advanced inspection.');
+  });
+
+  // adjust trail length control via click on pill
+  trailLenEl.addEventListener('click', () => {
+    const val = prompt('Max trail length (10 - 300):', trailMax);
+    const n = parseInt(val);
+    if (!isNaN(n) && n >=10 && n <= 300) {
+      trailMax = n;
+      trailLenEl.textContent = n;
+    }
+  });
+
+  // initial friendly log
+  pushLog({ t: timeNow(), msg: 'Page loaded — ready. Click "Start Tracking" to begin.', meta: navigator.platform });
+
+  // DISPLAY DEVICE ID + LOG IT (integrated)
+  getDeviceID().then(id => {
+      pushLog({
+          t: timeNow(),
+          msg: `Unique Device ID assigned`,
+          meta: id
+      });
+
+      // create or update device ID box
+      let box = document.getElementById('device-id-box');
+      if (!box) {
+        box = document.createElement('div');
+        box.id = 'device-id-box';
+        document.body.appendChild(box);
+      }
+      box.innerHTML = `<div style="font-size:12px;color:var(--muted);margin-bottom:6px">Device ID (stored in localStorage)</div>
+                       <div style="font-weight:700;color:#e6ffff">${id}</div>
+                       <div style="font-size:11px;color:var(--muted);margin-top:6px">Click to copy</div>`;
+      box.style.cursor = 'pointer';
+      box.onclick = () => {
+        navigator.clipboard?.writeText(id).then(()=> {
+          pushLog({ t: timeNow(), msg: 'Device ID copied to clipboard', meta: id });
+        }).catch(()=> {
+          pushLog({ t: timeNow(), msg: 'Copy failed — use manual selection', meta: '' });
+        });
+      };
+  }).catch(err => {
+      pushLog({ t: timeNow(), msg: 'Device ID generation failed', meta: String(err) });
+  });
+
+  // expose some details for power users
+  window.__cursorTracker = {
+    getLogs: () => logs,
+    clear: clearLogs,
+    start: () => startBtn.click(),
+    stop: () => stopBtn.click(),
+    getDeviceID: async () => await getDeviceID()
+  };
+
+  // clean up visibility change: pause when hidden
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      // optionally reduce activity
+      pushLog({ t: timeNow(), msg: 'Page hidden — pausing heavy checks.', meta: '' });
+      stopLagMonitor();
+      stopBench();
+    } else {
+      pushLog({ t: timeNow(), msg: 'Page visible — resuming monitors.', meta: '' });
+      if (running) {
+        startLagMonitor();
+        startBench();
+      }
+    }
+  });
+})();
+</script>
+</body>
+</html>
