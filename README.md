@@ -3,7 +3,7 @@
 An experimental, browser-based dashboard for **real-time cursor behavior analysis**, **system signal collection**, and **probabilistic device identification** using modern Web APIs.
 
 Web Version :
-https://id-preview--892d6854-12e6-4d3a-bc49-a2574a21e65f.lovable.app
+https://fraud-detect-basic.lovable.app
 
 This project demonstrates how web applications can **allocate a stable device identifier** and analyze user behavior **without invasive permissions**, making it suitable for:
 
